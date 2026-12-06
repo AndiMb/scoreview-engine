@@ -53,19 +53,25 @@ std::unordered_map<const MasterScore*, std::map<int, int> >& baseIndexes()
 
 void setPage(Score* s, double widthMm, double heightMm)
 {
-    s->undoChangeStyleVal(Sid::pageWidth, mm(widthMm));
-    s->undoChangeStyleVal(Sid::pageHeight, mm(heightMm));
-    s->undoChangeStyleVal(Sid::pagePrintableWidth, mm(widthMm - 2 * PHONE_MARGIN_MM));
+    // One undo command for all of them. Every ChangeStyleValues that changes
+    // something ends in Score::styleChanged(), which walks every element of
+    // the score - ten single-value changes walked it ten times, and on a
+    // large score that cost more than the layout that follows.
+    std::unordered_map<Sid, PropertyValue> values;
+    values.emplace(Sid::pageWidth, mm(widthMm));
+    values.emplace(Sid::pageHeight, mm(heightMm));
+    values.emplace(Sid::pagePrintableWidth, mm(widthMm - 2 * PHONE_MARGIN_MM));
     for (Sid sid : { Sid::pageEvenLeftMargin, Sid::pageOddLeftMargin, Sid::pageEvenTopMargin,
                      Sid::pageEvenBottomMargin, Sid::pageOddTopMargin, Sid::pageOddBottomMargin }) {
-        s->undoChangeStyleVal(sid, mm(PHONE_MARGIN_MM));
+        values.emplace(sid, mm(PHONE_MARGIN_MM));
     }
     // One-sided: margins that alternate between left and right pages make no
     // sense for a page that is only ever shown on its own.
-    s->undoChangeStyleVal(Sid::pageTwosided, false);
+    values.emplace(Sid::pageTwosided, false);
     // Empty staves cost a phone page the most height, and a choir score with
     // a resting voice per system is the common case.
-    s->undoChangeStyleVal(Sid::hideEmptyStaves, true);
+    values.emplace(Sid::hideEmptyStaves, true);
+    s->undoChangeStyleValues(std::move(values));
 }
 
 // Line and page breaks were placed for the file's own page; on a page half
@@ -188,17 +194,31 @@ std::vector<int> ScoreViews::generateExcerpts(MasterScore* master, const std::ve
     // lays out the master score again (and, with true, every excerpt so far),
     // so one command per excerpt made a call for n parts cost n layouts of a
     // score with n parts - O(n^2) in a number the author chooses (issue #38).
-    // Adding an excerpt changes none of the others; each is laid out below.
+    // Adding an excerpt changes none of the others.
+    //
+    // Nor does it change what the main score draws, so endCmd need not lay
+    // the main score out again - Excerpt::createExcerpt marks the whole range
+    // for layout, and endCmd would otherwise spend a full layout of the main
+    // score on that mark. Only a main score that was never laid out (load
+    // without layout) gets the layout here: position export numbers a view's
+    // measures through the main score's multimeasure-rest chain, which only
+    // layout builds. Dropping the update mode keeps the layout flags.
+    //
+    // The excerpts themselves are laid out by createExcerpt (twice - its own
+    // second pass ends in doLayout()), so they need no further layout here.
+    const bool mainLaidOut = !master->pages().empty();
     master->startCmd(TranslatableString::untranslatable("scoreview: generate excerpts"));
     for (Excerpt* e : excerpts) {
         master->initAndAddExcerpt(e, /*fakeUndo*/ false);
+    }
+    if (mainLaidOut) {
+        master->cmdState()._setUpdateMode(UpdateMode::DoNothing);
     }
     master->endCmd(false, /*layoutAllParts*/ false);
 
     std::vector<int> ids;
     const std::vector<Excerpt*>& all = master->excerpts();
     for (Excerpt* e : excerpts) {
-        e->excerptScore()->doLayout();
         const auto it = std::find(all.begin(), all.end(), e);
         if (it == all.end()) {
             *error = u"excerpt was not added";
@@ -288,6 +308,13 @@ bool ScoreViews::apply(Score* view, const ViewOptions& options, String* error)
 
     // endCmd lays out what the commands marked; a page size change concerns
     // every page, so lay out all of it rather than trusting the marks.
+    //
+    // This makes the view's layout a second one, and folding the two into
+    // endCmd's (setLayoutAll() before it) would save that layout - but it
+    // changes the MIDI: the tempo map is rebuilt inside endCmd after its
+    // layout, and a layout after that rebuild is what keeps the pause entries
+    // (fermata, breath) the plain load has. Without this one, a phone view of
+    // a score with a breath mark lost its pause (parts-test.mscz, tick 15359).
     view->doLayout();
     return true;
 }
