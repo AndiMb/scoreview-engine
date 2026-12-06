@@ -46,6 +46,7 @@ runs on a bare runner.
 """
 
 import argparse
+import base64
 import datetime
 import glob
 import json
@@ -288,17 +289,54 @@ def verify_component(c, online):
         emsdk = next((x["version"] for x in COMPONENTS if x["name"] == rule["follows"]), None)
         if not emsdk:
             return "error", None, f"no component {rule['follows']}"
-        url = f"https://raw.githubusercontent.com/emscripten-core/emscripten/{emsdk}/tools/ports/{rule['port']}.py"
         try:
-            txt = fetch(url, headers={"Accept": "text/plain"})
+            url, txt = fetch_port_file(emsdk, rule["port"])
         except urllib.error.HTTPError as e:
-            return "error", None, f"{url}: HTTP {e.code}"
+            return "error", None, f"{e.url}: HTTP {e.code}"
+        except ValueError as e:
+            return "error", None, str(e)
         m = re.search(r"^VERSION\s*=\s*['\"]([^'\"]+)['\"]", txt, re.M)
         if not m:
             return "error", None, f"no VERSION in {url}"
         return ("ok" if m.group(1) == declared else "mismatch"), m.group(1), f"emsdk {emsdk} port"
 
     return "skip", None, f"no verify rule ({kind})"
+
+
+def fetch_port_file(emsdk, port):
+    """(url, text) of tools/ports/<port>.py as shipped in emsdk <emsdk>.
+
+    The emscripten tag is the readable route, but emscripten pushes its tags
+    lazily: emsdk 7.0.3 and its Docker image were out while the emscripten
+    repository had no 7.0.3 tag yet. Without one, resolve the release the way
+    emsdk itself does — emscripten-releases-tags.json names the
+    emscripten-releases revision, whose DEPS pins the emscripten revision —
+    which is exactly the tree the pinned image was built from.
+    """
+    def port_file(ref):
+        url = f"https://raw.githubusercontent.com/emscripten-core/emscripten/{ref}/tools/ports/{port}.py"
+        return url, fetch(url, headers={"Accept": "text/plain"})
+
+    try:
+        return port_file(emsdk)
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+    tags = fetch_json(
+        "https://raw.githubusercontent.com/emscripten-core/emsdk/main/"
+        "emscripten-releases-tags.json"
+    )
+    release = tags.get("releases", {}).get(emsdk)
+    if not release:
+        raise ValueError(f"emsdk {emsdk}: no emscripten tag and not in emscripten-releases-tags.json")
+    deps = base64.b64decode(fetch(
+        f"https://chromium.googlesource.com/emscripten-releases/+/{release}/DEPS?format=TEXT",
+        headers={"Accept": "text/plain"},
+    )).decode("utf-8", "replace")
+    m = re.search(r"['\"]emscripten_revision['\"]\s*:\s*['\"]([0-9a-f]{40})['\"]", deps)
+    if not m:
+        raise ValueError(f"emsdk {emsdk}: no emscripten_revision in emscripten-releases DEPS @ {release[:8]}")
+    return port_file(m.group(1))
 
 
 def resolve_tracked(components, online):

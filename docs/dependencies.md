@@ -15,14 +15,14 @@ Native, and therefore part of the shipped wasm:
 | FreeType | 2.15.0 | `thirdparty/freetype/` | vendored, ours to bump |
 | HarfBuzz | 12.3.0 | `SetupHarfBuzz.cmake` (submodule) | MuseScore's muse_deps channel |
 | brotli | 1.2.1 | `thirdparty/brotli/` | vendored, ours to bump |
-| zlib | 1.3.2 | emscripten port, follows the emsdk pin | only via an emsdk bump |
+| zlib | 1.4 | emscripten port, follows the emsdk pin | only via an emsdk bump |
 | msdfgen | 1.4 (MuseScore fork) | `thirdparty/msdfgen/` | frozen on purpose |
 
 Toolchain and CI:
 
 | | In use | Where |
 |---|---|---|
-| emsdk / Emscripten | 7.0.0 | `build.yml`, `tools/build-wasm-docker.sh` — tag and image digest |
+| emsdk / Emscripten | 7.0.3 | `build.yml`, `tools/build-wasm-docker.sh` — tag and image digest |
 | Ubuntu | 24.04 | `build.yml`, `Dockerfile` |
 | g++ | 10 | `Dockerfile` |
 | Node | 26 (supported to 2029-04-30) | `build.yml`; package declares `engines: >=18` |
