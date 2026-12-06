@@ -166,7 +166,7 @@ jobs:
           # dependency of the build that was pinned by name rather than by
           # content. It is the multi-arch index digest, as `docker buildx
           # imagetools inspect emscripten/emsdk:<version>` prints it.
-          docker run --rm -v "$WORKSPACE:/src" emscripten/emsdk:7.0.0@sha256:6bd7aef93408b10bf7b36642cb7c91119b302f720b9ec2d20439f73cf07fe894 bash -c '
+          docker run --rm -v "$WORKSPACE:/src" emscripten/emsdk:7.0.3@sha256:703408bd4840c3e2be1a774b7887bd2f70371e4be59c797a3de04e5e09144a11 bash -c '
             set -e
             emcmake cmake -S /src -B /src/build-wasm -DCMAKE_BUILD_TYPE=Release
             cmake --build /src/build-wasm --target scoreview -- -j "$(nproc)"

@@ -1,9 +1,11 @@
 """Unit tests for check-deps.py: redirect handling (issue #39) and
-upstream_acknowledged (issue #45). Offline.
+upstream_acknowledged (issue #45), resolving an emscripten port without
+an emscripten tag. Offline.
 
     python3 tools/test_check_deps.py
 """
 
+import base64
 import contextlib
 import importlib.util
 import io
@@ -12,6 +14,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+import urllib.error
 import urllib.request
 from unittest import mock
 
@@ -79,6 +82,49 @@ class UpstreamAcknowledged(unittest.TestCase):
         caught_up = dict(self.COMPONENT, version="1.4")
         self.assertEqual(check_deps.stale_upstream_acks(caught_up), ["1.4"])
         self.assertEqual(check_deps.stale_upstream_acks(self.COMPONENT), [])
+
+
+class PortFileWithoutTag(unittest.TestCase):
+    """emscripten tags lag the emsdk release; fall back to emscripten-releases DEPS."""
+
+    REVISION = "6503d1c639b451875dddf2391902505bc7a1f3ce"
+
+    def fake_fetch(self, tagged):
+
+        seen = []
+
+        def fetch(url, data=None, headers=None, timeout=None):
+            seen.append(url)
+            if "/emscripten/7.0." in url and not tagged:
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO())
+            if url.endswith("/tools/ports/zlib.py"):
+                return "VERSION = '1.4'\n"
+            if url.endswith("emscripten-releases-tags.json"):
+                return json.dumps({"releases": {"7.0.3": "2762556ab2453559dda8ae47fd0649e65afcf424"}})
+            if "/DEPS?format=TEXT" in url:
+                return base64.b64encode(f"vars = {{\n  'emscripten_revision': '{self.REVISION}',\n}}".encode()).decode()
+            raise AssertionError(url)
+        return fetch, seen
+
+    def test_tag_is_used_when_present(self):
+        fetch, seen = self.fake_fetch(tagged=True)
+        with mock.patch.object(check_deps, "fetch", fetch):
+            url, txt = check_deps.fetch_port_file("7.0.3", "zlib")
+        self.assertIn("/emscripten/7.0.3/", url)
+        self.assertEqual(len(seen), 1)
+
+    def test_missing_tag_resolves_through_deps(self):
+        fetch, seen = self.fake_fetch(tagged=False)
+        with mock.patch.object(check_deps, "fetch", fetch):
+            url, txt = check_deps.fetch_port_file("7.0.3", "zlib")
+        self.assertIn(f"/emscripten/{self.REVISION}/tools/ports/zlib.py", url)
+        self.assertIn("1.4", txt)
+
+    def test_unknown_release_is_an_error_not_a_crash(self):
+        fetch, _ = self.fake_fetch(tagged=False)
+        with mock.patch.object(check_deps, "fetch", fetch):
+            with self.assertRaises(ValueError):
+                check_deps.fetch_port_file("7.0.9", "zlib")
 
 
 if __name__ == "__main__":

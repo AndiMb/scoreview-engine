@@ -15,14 +15,14 @@ Native, and therefore part of the shipped wasm:
 | FreeType | 2.15.0 | `thirdparty/freetype/` | vendored, ours to bump |
 | HarfBuzz | 12.3.0 | `SetupHarfBuzz.cmake` (submodule) | MuseScore's muse_deps channel |
 | brotli | 1.2.1 | `thirdparty/brotli/` | vendored, ours to bump |
-| zlib | 1.3.2 | emscripten port, follows the emsdk pin | only via an emsdk bump |
+| zlib | 1.4 | emscripten port, follows the emsdk pin | only via an emsdk bump |
 | msdfgen | 1.4 (MuseScore fork) | `thirdparty/msdfgen/` | frozen on purpose |
 
 Toolchain and CI:
 
 | | In use | Where |
 |---|---|---|
-| emsdk / Emscripten | 7.0.0 | `build.yml`, `tools/build-wasm-docker.sh` — tag and image digest |
+| emsdk / Emscripten | 7.0.3 | `build.yml`, `tools/build-wasm-docker.sh` — tag and image digest |
 | Ubuntu | 24.04 | `build.yml`, `Dockerfile` |
 | g++ | 10 | `Dockerfile` |
 | Node | 26 (supported to 2029-04-30) | `build.yml`; package declares `engines: >=18` |
@@ -96,8 +96,9 @@ is the rule working as intended.
 `upstream_acknowledged` is the same idea for `--updates`: an upstream release
 that was triaged and cannot or need not be taken yet, with the reason. It
 silences exactly that version, and an entry the declared version has caught up
-with fails `--verify` until it is removed. Today it holds one entry, zlib 1.4
-(see the zlib notes below).
+with fails `--verify` until it is removed. Today it holds none; its first entry,
+zlib 1.4, went with the emsdk bump that took the port there (see the zlib
+notes below).
 
 ## What runs when
 
@@ -151,24 +152,39 @@ would not work: the pragma outranks it. Nothing about the generated code
 changes, and the native corpus fingerprint is unchanged by it.
 
 **zlib** — not directly updatable. The wasm links whatever the pinned emsdk's
-port ships, today 1.3.2 (the release carrying the 7ASecurity audit fixes); the
-native CLI links the distro package and gets distro security updates. The only
-route to a newer zlib is an emsdk bump.
+port ships, today 1.4; the native CLI links the distro package and gets distro
+security updates. The only route to a newer zlib is an emsdk bump.
 
-zlib 1.4 (2026-11-04) is acknowledged in `deps.json` under
-`upstream_acknowledged` rather than taken, for two reasons (#45). It is not
+zlib 1.4 arrived with emsdk 7.0.3 on 2026-12-06: emscripten 7.0.1 moved the
+port from 1.3.2 to 1.4 (#28210). `--verify --online` resolves the port file
+through the emscripten tag, and when emscripten has not pushed that tag yet —
+the case for 7.0.3, whose emsdk release and Docker image were a day old with
+no emscripten tag in sight — through `emscripten-releases-tags.json` and the `DEPS` of that
+emscripten-releases revision, the way emsdk itself finds it.
+
+Until then zlib 1.4 (2026-11-04) was acknowledged in `deps.json` under
+`upstream_acknowledged` rather than taken, for two reasons (#45). It was not
 takeable: emsdk 7.0.0 still names 1.3.2 with the same hash in
-`tools/ports/zlib.py`, so not even the next emsdk major moves it. And it is not
+`tools/ports/zlib.py`, so not even the next emsdk major moved it. And it was not
 reachable: the engine calls `inflateInit2`/`inflate`/`inflateEnd` and
 `deflateInit2`/`deflate`/`deflateEnd` and nothing else
 (`src/api/scoreguard.cpp`, MuseScore's `zipcontainer.cpp`), while every 1.4
 security fix sits elsewhere — `inflateGetDictionary`, `inflateSync`,
 `inflatePrime`, `inflateBack`, `deflatePrime`, `deflateResetKeep`, the `gz*`
 layer (CVE-2026-85091 in `gzwrite`), minizip and `contrib/infback9`. minizip is
-not linked. The entry silences 1.4 only: 1.4.1 is a finding again, and once the
-port reaches 1.4 the entry is stale and `--verify` asks for its removal.
+not linked. The entry silenced 1.4 only, and was removed with the bump that
+reached it, as `--verify` demands.
 
-**emsdk** — 7.0.0 since 2026-11-14 (#45). A major, and two items in its
+**emsdk** — 7.0.3 since 2026-12-06 (#45, #58). Three patch releases in one
+step, and one item reached this build: the zlib port went to 1.4 in 7.0.1 (CI
+log: `retrieving port: zlib from .../v1.4.tar.gz`). The rest — Embind invokers
+generated at link time, the JS tools bundled with rolldown, `cDefs` as JS
+symbols, JSPI browser minimums, SCons removed, WebGL extensions, `-jsD`
+booleans, mimalloc 3.7.1 — is nothing this build uses. The wasm gate fired the
+same eleven waivers on the same eleven scores with byte counts identical to
+the v4.7.8-engine.1 release run on 7.0.0.
+
+7.0.0 came on 2026-11-14. A major, and two items in its
 changelog reach this build. libc++, libc++abi and compiler-rt moved to LLVM
 23.1.3, whose libc++ drops many transitive header includes; MuseScore 4.7.7
 relies on them (the first error was `kors_logger` using `std::shared_ptr`
