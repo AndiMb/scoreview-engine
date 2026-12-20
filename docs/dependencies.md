@@ -22,7 +22,7 @@ Toolchain and CI:
 
 | | In use | Where |
 |---|---|---|
-| emsdk / Emscripten | 7.0.3 | `build.yml`, `tools/build-wasm-docker.sh` — tag and image digest |
+| emsdk / Emscripten | 7.0.5 | `build.yml`, `tools/build-wasm-docker.sh` — tag and image digest |
 | Ubuntu | 24.04 | `build.yml`, `Dockerfile` |
 | g++ | 10 | `Dockerfile` |
 | Node | 26 (supported to 2029-04-30) | `build.yml`; package declares `engines: >=18` |
@@ -175,7 +175,14 @@ layer (CVE-2026-85091 in `gzwrite`), minizip and `contrib/infback9`. minizip is
 not linked. The entry silenced 1.4 only, and was removed with the bump that
 reached it, as `--verify` demands.
 
-**emsdk** — 7.0.3 since 2026-12-06 (#45, #58). Three patch releases in one
+**emsdk** — 7.0.5 since 2026-12-20 (#61). Two patch releases, and nothing
+in them reaches this build: 7.0.4 only re-issued 7.0.2/7.0.3, which printed
+an erroneous Binaryen version warning (and itself reports 7.0.2 in
+`version.h`, hence straight to 7.0.5); 7.0.5 makes `emrun` listen on
+`127.0.0.1` by default. The zlib port is 1.4 with the same hash as under
+7.0.3.
+
+7.0.3 came on 2026-12-06 (#45, #58). Three patch releases in one
 step, and one item reached this build: the zlib port went to 1.4 in 7.0.1 (CI
 log: `retrieving port: zlib from .../v1.4.tar.gz`). The rest — Embind invokers
 generated at link time, the JS tools bundled with rolldown, `cDefs` as JS
