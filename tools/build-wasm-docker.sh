@@ -1,5 +1,5 @@
 #!/bin/sh
-# wasm build via Docker — emscripten/emsdk pinned to 7.0.3, the version CI
+# wasm build via Docker — emscripten/emsdk pinned to 7.0.5, the version CI
 # builds with, so toolchain drift never explains an output diff.
 #
 # usage: tools/build-wasm-docker.sh [make-args...]
@@ -11,7 +11,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 rootw="$(cygpath -m "$root" 2>/dev/null || echo "$root")"
 vol=sve-build-wasm
 # Same tag and digest as build.yml; a bump changes both, in both files.
-image=emscripten/emsdk:7.0.3@sha256:703408bd4840c3e2be1a774b7887bd2f70371e4be59c797a3de04e5e09144a11
+image=emscripten/emsdk:7.0.5@sha256:b65cf3fb6a6737d45401458342164e1e5a1f20b5917bc4dc6c445bae6a0f10c1
 
 # Pre-seed HarfBuzz from prefetch/ — the muse_deps download resolves an
 # IPv6-only host and fails inside the container.
