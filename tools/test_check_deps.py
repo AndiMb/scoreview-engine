@@ -1,6 +1,7 @@
 """Unit tests for check-deps.py: redirect handling (issue #39) and
 upstream_acknowledged (issue #45), resolving an emscripten port without
-an emscripten tag. Offline.
+an emscripten tag, narrowing NVD matches to the CVE's own configuration
+(issue #61). Offline.
 
     python3 tools/test_check_deps.py
 """
@@ -125,6 +126,66 @@ class PortFileWithoutTag(unittest.TestCase):
         with mock.patch.object(check_deps, "fetch", fetch):
             with self.assertRaises(ValueError):
                 check_deps.fetch_port_file("7.0.9", "zlib")
+
+
+class NvdConfiguration(unittest.TestCase):
+    """NVD's virtualMatchString over-matches exact-version criteria (#61)."""
+
+    CPE = "cpe:2.3:a:freetype:freetype"
+
+    @staticmethod
+    def cve(*matches):
+        return {"id": "CVE-X", "configurations": [{"nodes": [{"cpeMatch": list(matches)}]}]}
+
+    @staticmethod
+    def m(version="*", vulnerable=True, product="freetype:freetype", **ranges):
+        return {"vulnerable": vulnerable,
+                "criteria": f"cpe:2.3:a:{product}:{version}:*:*:*:*:*:*:*", **ranges}
+
+    def applies(self, cve, version="2.15.0"):
+        return check_deps.nvd_cve_applies(cve, self.CPE, version)
+
+    def test_exact_versions_elsewhere_do_not_apply(self):
+        # CVE-2006-1861 as NVD returned it for 2.15.0 on 2026-12-15.
+        cve = self.cve(*(self.m(v) for v in ("2.0.9", "2.1.3", "2.1.5", "2.1.10")))
+        self.assertFalse(self.applies(cve))
+
+    def test_exact_version_hit_applies(self):
+        self.assertTrue(self.applies(self.cve(self.m("2.14.1"), self.m("2.15.0"))))
+        self.assertTrue(check_deps.nvd_cve_applies(
+            self.cve(self.m("1.4.0", product="zlib:zlib")), "cpe:2.3:a:zlib:zlib", "1.4"))
+
+    def test_ranges(self):
+        self.assertFalse(self.applies(self.cve(self.m(versionEndIncluding="2.4.10"))))
+        self.assertFalse(self.applies(self.cve(self.m(versionEndExcluding="2.15.0"))))
+        self.assertTrue(self.applies(self.cve(self.m(versionEndExcluding="2.15.1"))))
+        self.assertTrue(self.applies(self.cve(self.m(versionStartIncluding="2.15.0",
+                                                     versionEndIncluding="2.15.0"))))
+        self.assertFalse(self.applies(self.cve(self.m(versionStartExcluding="2.15.0"))))
+        self.assertTrue(self.applies(self.cve(self.m())))  # open wildcard
+
+    def test_range_mixed_with_exact_entries(self):
+        # CVE-2012-5668: <= 2.4.10 plus a list of exact versions.
+        cve = self.cve(self.m(versionEndIncluding="2.4.10"), self.m("2.1.5"), self.m("2.2"))
+        self.assertFalse(self.applies(cve))
+
+    def test_not_vulnerable_and_other_products_ignored(self):
+        cve = self.cve(self.m("2.15.0", vulnerable=False), self.m("2.15.0", product="oracle:jdk"),
+                       self.m("2.8.1"))
+        self.assertFalse(self.applies(cve))
+
+    def test_no_configuration_for_product_is_kept(self):
+        self.assertTrue(self.applies({"id": "CVE-X"}))
+        self.assertTrue(self.applies(self.cve(self.m("1.0", product="oracle:jdk"))))
+
+    def test_query_splits_ids(self):
+        body = {"vulnerabilities": [
+            {"cve": dict(self.cve(self.m("2.1.5")), id="CVE-OLD")},
+            {"cve": dict(self.cve(self.m(versionEndExcluding="2.15.1")), id="CVE-NEW")},
+        ]}
+        with mock.patch.object(check_deps, "fetch_json", return_value=body):
+            ids, err, dropped = check_deps.nvd_query(self.CPE, "2.15.0")
+        self.assertEqual((ids, err, dropped), (["CVE-NEW"], None, ["CVE-OLD"]))
 
 
 if __name__ == "__main__":

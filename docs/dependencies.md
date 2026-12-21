@@ -67,6 +67,17 @@ potential security problems have been found. All users should update."* And
 the distributions, which map the Oracle-filed CVEs back onto FreeType
 ([GLSA 202608-02](https://security.gentoo.org/glsa/202608-02)).
 
+NVD can also err the other way. Since it reprocessed its configurations in
+June 2026, its `virtualMatchString` query matches any CVE whose configuration
+names an exact version of the product, whatever version was asked about. The
+report of 2026-12-15 (#61) therefore listed 36 FreeType CVEs from 2006–2014
+and CVE-2025-23022 (configured for 2.8.1) against 2.15.0, zlib CVEs for 1.1.4
+and 1.2.x against 1.4, and so on. Ranges are still evaluated correctly. The
+script now checks each returned CVE against its own `cpeMatch` entries —
+exact version, `versionStart*`/`versionEnd*` — and counts but does not report
+the ones that exclude the version in use. A CVE that carries no configuration
+for the product is kept: that would be guessing.
+
 So `tools/check-deps.py` treats **"are we on the current upstream release"** as
 the signal that decides, and runs OSV and NVD as a second opinion whose silence
 proves nothing. For a runtime or a runner image the question is different again

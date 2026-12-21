@@ -466,12 +466,74 @@ def osv_query(purl, version):
     return [v["id"] for v in j.get("vulns", [])], None
 
 
+def _same_version(a, b):
+    """Equal as versions: '1.4' == '1.4.0', unlike parse_version tuples."""
+    def key(v):
+        k = list(parse_version(v))
+        while k and k[-1] == (0, 0, ""):
+            k.pop()
+        return tuple(k)
+    return key(a) == key(b)
+
+
+def nvd_cve_applies(cve, cpe, version):
+    """Does one of the CVE's own vulnerable CPE matches cover <cpe>:<version>?
+
+    NVD's virtualMatchString is supposed to answer exactly this, and stopped
+    doing so: since NVD reprocessed its configurations in June 2026, a CVE
+    whose configuration names *any* exact version of the product matches
+    every version. The report of 2026-12-15 (#61) listed CVE-2006-1861,
+    configured for FreeType 2.0.9 to 2.1.10, against 2.15.0; zlib 1.4 drew
+    CVEs configured for 1.1.4 and 1.2.x. Ranges (versionEnd*) were still
+    evaluated correctly, so the server answer is a superset, and this narrows
+    it back down from the configuration NVD sends along with each CVE.
+
+    A CVE with no configuration for this product at all is kept: the feed
+    matched it for a reason we cannot see, and dropping it would be guessing.
+    """
+    product = cpe.split(":")[:5]
+    seen_product = False
+    for config in cve.get("configurations", []):
+        for node in config.get("nodes", []):
+            for m in node.get("cpeMatch", []):
+                parts = m.get("criteria", "").split(":")
+                if parts[:5] != product:
+                    continue
+                seen_product = True
+                if not m.get("vulnerable", True):
+                    continue
+                pinned = parts[5] if len(parts) > 5 else "*"
+                if pinned == "-":
+                    continue
+                if pinned != "*":
+                    if _same_version(pinned, version):
+                        return True
+                    continue
+                v = parse_version(version)
+                lo = m.get("versionStartIncluding")
+                if lo and v < parse_version(lo):
+                    continue
+                lo = m.get("versionStartExcluding")
+                if lo and v <= parse_version(lo):
+                    continue
+                hi = m.get("versionEndIncluding")
+                if hi and v > parse_version(hi):
+                    continue
+                hi = m.get("versionEndExcluding")
+                if hi and v >= parse_version(hi):
+                    continue
+                return True
+    return not seen_product
+
+
 def nvd_query(cpe, version):
+    """(ids, error, dropped): CVEs NVD matched that do apply, and those it
+    matched that its own configuration rules out (see nvd_cve_applies)."""
     match = f"{cpe}:{version}:*:*:*:*:*:*:*"
     url = (
         "https://services.nvd.nist.gov/rest/json/cves/2.0?virtualMatchString="
         + urllib.parse.quote(match)
-        + "&resultsPerPage=50"
+        + "&resultsPerPage=2000"
     )
     headers = {}
     if os.environ.get("NVD_API_KEY"):
@@ -479,8 +541,12 @@ def nvd_query(cpe, version):
     try:
         j = fetch_json(url, headers=headers, timeout=60)
     except Exception as e:  # noqa: BLE001
-        return None, str(e)
-    return [v["cve"]["id"] for v in j.get("vulnerabilities", [])], None
+        return None, str(e), []
+    ids, dropped = [], []
+    for v in j.get("vulnerabilities", []):
+        cve = v["cve"]
+        (ids if nvd_cve_applies(cve, cpe, version) else dropped).append(cve["id"])
+    return ids, None, dropped
 
 
 # --------------------------------------------------------------------------
@@ -644,10 +710,10 @@ def main():
             hits = []
             if c.get("purl"):
                 ids, err = osv_query(c["purl"], c["version"])
-                hits.append(("OSV", ids, err))
+                hits.append(("OSV", ids, err, []))
             if c.get("cpe"):
-                ids, err = nvd_query(c["cpe"], c["version"])
-                hits.append(("NVD", ids, err))
+                ids, err, dropped = nvd_query(c["cpe"], c["version"])
+                hits.append(("NVD", ids, err, dropped))
                 time.sleep(7 if not os.environ.get("NVD_API_KEY") else 1)
 
             # Advisory IDs already triaged, with the reason recorded in
@@ -656,12 +722,13 @@ def main():
             # every Monday until nobody reads it any more.
             known = set(c.get("advisories_acknowledged", {}))
 
-            for feed, ids, err in hits:
+            for feed, ids, err, dropped in hits:
                 records[c["name"]].setdefault("advisories", []).append({
                     "feed": feed,
                     "ids": ids or [],
                     "fresh": [i for i in (ids or []) if i not in known],
                     "acknowledged": [i for i in (ids or []) if i in known],
+                    "not_this_version": dropped,
                     "error": err,
                 })
                 if err:
@@ -676,6 +743,11 @@ def main():
                         problems.append(f"{c['name']}: {feed} reports {', '.join(fresh)}")
                 else:
                     detail = "none"
+                if dropped:
+                    # Counted, not listed: the IDs are the noise this filter
+                    # exists to keep out of the report.
+                    detail += (f"  ({len(dropped)} more matched by NVD whose"
+                               f" configuration excludes {c['version']})")
                 if args.markdown:
                     out(f"* `{c['name']}` - {feed}: {detail}")
                 else:
